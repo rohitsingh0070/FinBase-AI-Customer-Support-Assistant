@@ -1,0 +1,25 @@
+# Python virtual environments
+venv/
+.venv/
+
+# Environment variables and secrets
+.env
+backend/.env
+frontend/.env
+
+# Python cache files
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Node / Vite frontend
+node_modules/
+dist/
+
+# Local vector store and sensitive data artifacts (future stages)
+backend/vector_store/*
+!backend/vector_store/.gitkeep
+
+# User-uploaded documents (never commit personal/test uploads)
+backend/data/uploads/*
+!backend/data/uploads/.gitkeep
