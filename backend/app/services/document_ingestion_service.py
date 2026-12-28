@@ -14,9 +14,9 @@ from ..models import UploadedDocument
 from .chunking import ChunkingConfig, chunk_document_pages
 from .document_loader import extract_text_from_pdf
 from .document_storage import DocumentStorageBackend
-from .embedding_service import EmbeddingConfig, embed_chunks
+from .embedding_service import EmbeddingConfig, embed_chunks, get_embedding_client
 from .preprocessing import preprocess_all_pages
-from .query_embedding import load_query_embedding_config, load_query_embedding_model
+from .query_embedding import load_query_embedding_config
 from .vector_store import (
     DEFAULT_COLLECTION_NAME,
     DEFAULT_PERSIST_DIRECTORY,
@@ -86,19 +86,24 @@ def ingest_uploaded_pdf(
                 chunk["metadata"]["document_id"] = chroma_doc_id
                 chunk["metadata"]["source"] = doc_record.original_filename
 
-            # Stage 5: Reuse the configured SentenceTransformer embedding model.
+            # Stage 5: Embed chunks via Google Gemini Embeddings API.
             emb_cfg = load_query_embedding_config()
-            active_model = embedding_model or load_query_embedding_model(
-                model_name=emb_cfg.model_name, device=emb_cfg.device
+            env_emb = EmbeddingConfig.from_env()
+            stage5_cfg = EmbeddingConfig(
+                api_key=env_emb.api_key,
+                model_name=emb_cfg.model_name,
+                embedding_dimension=emb_cfg.expected_dimension,
+                normalize_embeddings=emb_cfg.normalize_embeddings,
+                batch_size=env_emb.batch_size,
+                max_retries=env_emb.max_retries,
+                retry_base_seconds=env_emb.retry_base_seconds,
+                timeout_seconds=env_emb.timeout_seconds,
             )
+            active_client = embedding_model or get_embedding_client(stage5_cfg)[0]
             embedded, emb_stats = embed_chunks(
                 chunks,
-                model=active_model,
-                configuration=EmbeddingConfig(
-                    model_name=emb_cfg.model_name,
-                    device=emb_cfg.device,
-                    normalize_embeddings=emb_cfg.normalize_embeddings,
-                ),
+                client=active_client,
+                configuration=stage5_cfg,
             )
             if emb_stats.get("failed_chunks"):
                 raise RuntimeError(

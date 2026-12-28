@@ -7,14 +7,12 @@ pydantic>=2.9.0,<3.0.0
 # Stage 2 Document Processing
 PyMuPDF>=1.24.0,<2.0.0
 
-# Stage 5 Embeddings Generation
-sentence-transformers>=3.0.0,<6.0.0
+# Stage 5 Embeddings Generation & Stage 8 LLM Integration (Google Gen AI SDK)
+# Local sentence-transformers / PyTorch removed so backend fits Render Free (512 MB RAM).
+google-genai>=1.0.0,<3.0.0
 
 # Stage 6 Vector Database
 chromadb>=0.5.0,<2.0.0
-
-# Stage 8 LLM Integration (Google Gen AI SDK)
-google-genai>=1.0.0,<2.0.0
 
 # Database, Migrations & Auth (Neon PostgreSQL + JWT + Uploads)
 sqlalchemy>=2.0.30,<3.0.0

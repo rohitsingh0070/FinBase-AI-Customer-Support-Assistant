@@ -43,6 +43,12 @@ class Settings(BaseModel):
     cookie_samesite: str = Field(default="lax")
     csrf_protection_enabled: bool = Field(default=True)
 
+    # Gemini Embeddings & ChromaDB
+    gemini_embedding_model: str = Field(default="gemini-embedding-001")
+    gemini_embedding_dim: int = Field(default=768, gt=0)
+    chroma_collection_name: str = Field(default="finbase_gemini_knowledge_base")
+    chroma_persist_dir: str = Field(default="backend/vector_store/chroma_db")
+
     # Document Upload & Storage
     document_storage_type: str = Field(default="local")
     document_local_dir: str = Field(default="backend/data/uploads")
@@ -84,6 +90,10 @@ def get_settings() -> Settings:
         cookie_secure=cookie_secure,
         cookie_samesite=os.getenv("COOKIE_SAMESITE", "lax").strip().lower(),
         csrf_protection_enabled=raw_csrf not in ("0", "false", "no"),
+        gemini_embedding_model=os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip() or "gemini-embedding-001",
+        gemini_embedding_dim=int(os.getenv("GEMINI_EMBEDDING_DIM", "768")),
+        chroma_collection_name=os.getenv("CHROMA_COLLECTION_NAME", "finbase_gemini_knowledge_base").strip() or "finbase_gemini_knowledge_base",
+        chroma_persist_dir=os.getenv("CHROMA_PERSIST_DIR", "backend/vector_store/chroma_db").strip() or "backend/vector_store/chroma_db",
         document_storage_type=os.getenv("DOCUMENT_STORAGE_TYPE", "local").strip().lower(),
         document_local_dir=os.getenv("DOCUMENT_LOCAL_DIR", "backend/data/uploads").strip(),
         document_storage_bucket=os.getenv("DOCUMENT_STORAGE_BUCKET", "").strip(),

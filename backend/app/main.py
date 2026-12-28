@@ -1,6 +1,8 @@
 """FastAPI entry point for the FinBase Customer Support Assistant (Stage 1)."""
 
 import logging
+import time
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -14,10 +16,8 @@ from .routes.admin_dashboard import router as admin_dashboard_router
 from .routes.admin_documents import router as admin_documents_router
 from .routes.auth import router as auth_router
 from .routes.chat import router as chat_router
-from .services.query_embedding import (
-    load_query_embedding_config,
-    load_query_embedding_model,
-)
+from .services.embedding_service import EmbeddingConfig, get_embedding_client
+from .services.query_embedding import load_query_embedding_config
 from .services.retrieval import RetrievalConfig, _get_existing_collection
 
 logger = logging.getLogger(__name__)
@@ -43,15 +43,15 @@ class HealthResponse(BaseModel):
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    """Pre-warm the query embedding model and ChromaDB client at startup."""
+    """Pre-warm lightweight Gemini API client and ChromaDB handle at startup."""
     if settings.environment != "test":
         try:
-            emb_cfg = load_query_embedding_config()
-            load_query_embedding_model(
-                model_name=emb_cfg.model_name, device=emb_cfg.device
-            )
+            load_query_embedding_config()
+            env_cfg = EmbeddingConfig.from_env()
+            if env_cfg.api_key:
+                get_embedding_client(env_cfg)
             _get_existing_collection(RetrievalConfig())
-            logger.info("Pre-warmed embedding model and ChromaDB collection.")
+            logger.info("Pre-warmed Gemini embedding client and ChromaDB collection.")
         except Exception as exc:
             logger.warning("Startup warm-up skipped: %s", exc)
     yield
@@ -75,8 +75,28 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-CSRF-Token"],
+        expose_headers=["X-CSRF-Token", "X-Request-ID", "X-Response-Time-Ms"],
     )
+
+    @application.middleware("http")
+    async def request_observability_middleware(request: Request, call_next):
+        """Attach request ID and log structured method/path/status/latency."""
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        start = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
+        response.headers["X-Request-ID"] = request_id
+        response.headers["X-Response-Time-Ms"] = str(elapsed_ms)
+        if request.url.path != "/health":
+            logger.info(
+                "http_request request_id=%s method=%s path=%s status=%s duration_ms=%.2f",
+                request_id,
+                request.method,
+                request.url.path,
+                response.status_code,
+                elapsed_ms,
+            )
+        return response
 
     @application.exception_handler(HTTPException)
     async def http_exception_handler(

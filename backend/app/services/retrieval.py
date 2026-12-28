@@ -49,9 +49,10 @@ class RetrievalConfig(BaseModel):
     min_top_k: int = Field(default=1, ge=1)
     max_top_k: int = Field(default=10, ge=1)
     # Cosine distance in ChromaDB ranges from 0 (identical) to 2 (opposite).
-    # similarity_score = 1 - distance. A max_distance of 0.70 corresponds to
-    # similarity_score >= 0.30. Tune empirically using retrieval evaluation.
-    max_distance: float = Field(default=0.70, ge=0.0, le=2.0)
+    # similarity_score = 1 - distance. Tuned empirically for gemini-embedding-001 (768-dim):
+    # in-domain FinBase queries score 0.186-0.335; out-of-scope queries score >= 0.446.
+    max_distance: float = Field(default=0.40, ge=0.0, le=2.0)
+    enable_hybrid_search: bool = Field(default=True)
     collection_name: str = Field(default=DEFAULT_COLLECTION_NAME)
     persist_directory: str = Field(default=str(DEFAULT_DB_PATH))
 
@@ -271,6 +272,26 @@ def retrieve_relevant_chunks(
             )
         else:
             rejected += 1
+
+    if cfg.enable_hybrid_search and len(accepted) > 1:
+        try:
+            from .hybrid_search import load_bm25_index_from_chunks, reciprocal_rank_fusion
+
+            chunks_path = PROJECT_ROOT / "backend" / "chunks" / "chunks.jsonl"
+            bm25_index = load_bm25_index_from_chunks(chunks_path)
+            if bm25_index.size > 0:
+                bm25_hits = bm25_index.search(
+                    clean_query,
+                    top_k=max(effective_k * 2, 10),
+                    filters=filters,
+                )
+                accepted = reciprocal_rank_fusion(
+                    accepted,
+                    bm25_hits,
+                    top_k=effective_k,
+                )
+        except Exception as exc:
+            logger.warning("Hybrid BM25 fusion skipped: %s", exc)
 
     status = "ok" if accepted else "below_threshold"
     return format_retrieval_results(

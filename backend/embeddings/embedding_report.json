@@ -1,6 +1,8 @@
 {
   "total_input_chunks": 845,
   "successfully_embedded_chunks": 845,
+  "reused_existing_chunks": 0,
+  "newly_embedded_chunks": 845,
   "failed_chunk_count": 0,
   "source_documents_count": 6,
   "embeddings_per_document": {
@@ -11,13 +13,15 @@
     "sample_5.pdf": 143,
     "sample_6.pdf": 143
   },
-  "model_name": "sentence-transformers/all-MiniLM-L6-v2",
-  "embedding_dimension": 384,
-  "batch_size": 32,
-  "device": "cpu",
+  "provider": "google-genai",
+  "model_name": "gemini-embedding-001",
+  "embedding_dimension": 768,
+  "batch_size": 50,
   "normalize_embeddings": true,
-  "avg_embedding_time_seconds": 0.040562,
-  "total_processing_time_seconds": 34.2752,
+  "document_task_type": "RETRIEVAL_DOCUMENT",
+  "query_task_type": "RETRIEVAL_QUERY",
+  "avg_embedding_time_seconds": 0.588527,
+  "total_processing_time_seconds": 497.3057,
   "invalid_or_non_finite_vectors": 0,
   "missing_metadata_warnings": [],
   "errors_and_skipped": []

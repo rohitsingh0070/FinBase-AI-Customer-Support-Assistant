@@ -1,5 +1,12 @@
+// Use Vite dev proxy (same-origin /api) during local development when
+// VITE_API_BASE_URL is blank/unset; in production use VITE_API_BASE_URL.
+const ENV_API_URL = import.meta.env?.VITE_API_BASE_URL;
 const RAW_API_URL =
-  import.meta.env?.VITE_API_BASE_URL || "http://localhost:8000";
+  ENV_API_URL !== undefined
+    ? ENV_API_URL
+    : import.meta.env?.DEV
+      ? ""
+      : "http://localhost:8000";
 
 export const API_BASE_URL = RAW_API_URL.replace(/\/+$/, "");
 

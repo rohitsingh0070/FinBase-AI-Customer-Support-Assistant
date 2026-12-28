@@ -13,11 +13,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from backend.app.services.embedding_service import (  # noqa: E402
+    EmbeddingConfig,
+    get_embedding_client,
+)
 from backend.app.services.query_embedding import (  # noqa: E402
     QueryEmbeddingConfig,
     clear_model_cache,
     generate_query_embedding,
-    load_query_embedding_model,
     validate_query,
     validate_query_embedding,
 )
@@ -79,14 +82,15 @@ def test_query_validation() -> None:
         validate_query("a" * 1001, max_length=1000)
 
 
-def test_query_embedding_validation_and_model_reuse() -> None:
+def test_query_embedding_validation_and_client_reuse() -> None:
     clear_model_cache()
     fake = _FakeModel()
-    with patch("backend.app.services.query_embedding.load_embedding_model", return_value=fake) as mock_load:
-        m1 = load_query_embedding_model("dummy-model", "cpu")
-        m2 = load_query_embedding_model("dummy-model", "cpu")
-        assert m1 is m2
-        mock_load.assert_called_once()
+    emb_cfg = EmbeddingConfig(api_key="test-fake-key", model_name="dummy-model", embedding_dimension=4)
+    with patch("backend.app.services.embedding_service.initialize_embedding_client", return_value=(fake, emb_cfg)) as mock_init:
+        c1, _ = get_embedding_client(emb_cfg)
+        c2, _ = get_embedding_client(emb_cfg)
+        assert c1 is c2
+        mock_init.assert_called_once()
 
     cfg = QueryEmbeddingConfig(model_name="dummy-model", expected_dimension=4)
     vec = generate_query_embedding("test question", model=fake, config=cfg)

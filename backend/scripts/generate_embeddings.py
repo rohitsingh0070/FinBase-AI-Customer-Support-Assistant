@@ -1,11 +1,16 @@
-"""CLI script to generate vector embeddings for Stage 4 chunks (Stage 5).
+"""CLI script to generate Gemini API embeddings for Stage 4 chunks (Stage 5).
 
 Run from the project root:
-    .\\backend\\venv\\Scripts\\python.exe backend\\scripts\\generate_embeddings.py
+    python backend/scripts/generate_embeddings.py
+
+Pass --force to re-embed all chunks from scratch instead of reusing valid
+existing records from backend/embeddings/embeddings.jsonl.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 import logging
 import sys
 from pathlib import Path
@@ -18,8 +23,9 @@ from backend.app.services.embedding_service import (  # noqa: E402
     EmbeddingConfig,
     embed_chunks,
     generate_embedding_report,
+    initialize_embedding_client,
     load_chunks_jsonl,
-    load_embedding_model,
+    load_existing_embeddings_map,
     save_embeddings,
     save_model_info,
 )
@@ -38,14 +44,33 @@ def _configure_logging() -> None:
     )
 
 
+def _existing_matches_config(info_path: Path, cfg: EmbeddingConfig) -> bool:
+    if not info_path.exists():
+        return False
+    try:
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+        return (
+            info.get("provider_library") == "google-genai"
+            and info.get("model_name") == cfg.model_name
+            and int(info.get("embedding_dimension", 0)) == cfg.embedding_dimension
+        )
+    except Exception:
+        return False
+
+
 def _print_summary(report: dict) -> None:
-    print("\n=== FinBase Embeddings Generation Summary (Stage 5) ===")
+    print("\n=== FinBase Gemini Embeddings Generation Summary (Stage 5) ===")
+    print(f"Provider               : {report.get('provider', 'google-genai')}")
     print(f"Model                  : {report['model_name']}")
     print(f"Embedding dimension    : {report['embedding_dimension']}")
-    print(f"Batch size / device    : {report['batch_size']} / {report['device']}")
+    print(f"Batch size             : {report['batch_size']}")
     print(f"Normalize embeddings   : {report['normalize_embeddings']}")
+    print(f"Document task type     : {report.get('document_task_type')}")
+    print(f"Query task type        : {report.get('query_task_type')}")
     print(f"Input chunks           : {report['total_input_chunks']}")
     print(f"Embedded successfully  : {report['successfully_embedded_chunks']}")
+    print(f"  - Reused existing    : {report.get('reused_existing_chunks', 0)}")
+    print(f"  - Newly embedded     : {report.get('newly_embedded_chunks', 0)}")
     print(f"Failed chunks          : {report['failed_chunk_count']}")
     print(f"Invalid/non-finite     : {report['invalid_or_non_finite_vectors']}")
     print(f"Total time (s)         : {report['total_processing_time_seconds']}")
@@ -64,6 +89,16 @@ def _print_summary(report: dict) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Generate Gemini API embeddings for FinBase document chunks."
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-embed all chunks from scratch instead of reusing valid existing vectors.",
+    )
+    args = parser.parse_args()
+
     _configure_logging()
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -74,26 +109,62 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    config = EmbeddingConfig(output_dir=str(OUTPUT_DIR))
+    config = EmbeddingConfig.from_env(output_dir=str(OUTPUT_DIR))
     try:
-        model = load_embedding_model(model_name=config.model_name, device=config.device)
-    except RuntimeError as exc:
+        client, config = initialize_embedding_client(config)
+    except (ValueError, RuntimeError) as exc:
         logging.error("%s", exc)
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    embedded_records, stats = embed_chunks(chunks, model=model, configuration=config)
-    save_embeddings(embedded_records, EMBEDDINGS_JSONL_PATH)
+    existing_records = None
+    if not args.force and _existing_matches_config(MODEL_INFO_JSON_PATH, config):
+        existing_records = load_existing_embeddings_map(EMBEDDINGS_JSONL_PATH)
+        logging.info(
+            "Restartable mode: loaded %d existing Gemini embedding record(s).",
+            len(existing_records),
+        )
+    elif not args.force:
+        logging.info(
+            "Existing embeddings are missing or from a different model/dimension; regenerating all chunks."
+        )
+
+    def _on_progress(done: int, total: int, embedded_by_id: dict | None = None) -> None:
+        if embedded_by_id:
+            snapshot = [
+                embedded_by_id[c["chunk_id"]]
+                for c in chunks
+                if c.get("chunk_id") in embedded_by_id
+            ]
+            save_embeddings(snapshot, EMBEDDINGS_JSONL_PATH)
+        logging.info("Progress: %d/%d pending chunk(s) embedded (checkpoint saved).", done, total)
+
+    embedded_records, stats = embed_chunks(
+        chunks,
+        client=client,
+        configuration=config,
+        existing_records=existing_records,
+        progress_callback=_on_progress,
+    )
+    if embedded_records:
+        save_embeddings(embedded_records, EMBEDDINGS_JSONL_PATH)
+        save_model_info(
+            output_path=MODEL_INFO_JSON_PATH,
+            configuration=config,
+            embedding_dimension=config.embedding_dimension,
+        )
+    else:
+        logging.error(
+            "No embeddings were generated; skipping overwrite of %s and %s.",
+            EMBEDDINGS_JSONL_PATH,
+            MODEL_INFO_JSON_PATH,
+        )
+
     report = generate_embedding_report(
         records=embedded_records,
         report_path=REPORT_JSON_PATH,
         stats=stats,
         load_errors=load_errors,
-    )
-    save_model_info(
-        output_path=MODEL_INFO_JSON_PATH,
-        configuration=config,
-        embedding_dimension=stats["embedding_dimension"],
     )
 
     _print_summary(report)

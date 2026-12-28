@@ -54,6 +54,14 @@ class SourceReference(BaseModel):
     section: str | None = Field(default=None, description="Detected section heading.")
     page: int = Field(..., ge=1, description="One-based page number.")
     chunk_id: str = Field(..., description="Deterministic chunk identifier.")
+    similarity_score: float | None = Field(
+        default=None,
+        description="Cosine similarity score (1.0 - distance) from retrieval.",
+    )
+    distance: float | None = Field(
+        default=None,
+        description="Cosine distance from ChromaDB (lower is more relevant).",
+    )
 
 
 class ChatResponse(BaseModel):

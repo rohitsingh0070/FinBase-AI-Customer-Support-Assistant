@@ -29,6 +29,7 @@ from ..services.conversation_memory import (
     resolve_follow_up_question,
 )
 from ..services.llm_service import LLMConfig
+from ..services.query_rewriter import rewrite_follow_up_query
 from ..services.rag_pipeline import generate_rag_answer
 from ..services.vector_store import DEFAULT_PERSIST_DIRECTORY
 
@@ -80,6 +81,8 @@ def _map_sources(rag_result: dict) -> list[SourceReference]:
                 section=meta_item.get("section"),
                 page=page,
                 chunk_id=cid,
+                similarity_score=meta_item.get("similarity_score"),
+                distance=meta_item.get("distance"),
             )
         )
     return sources
@@ -184,7 +187,12 @@ def chat(
         .all()
     )
     history = [{"role": m.role, "content": m.message_content} for m in prior_rows]
-    effective_question = resolve_follow_up_question(payload.question, history)
+    rewritten_question, was_rewritten = rewrite_follow_up_query(payload.question, history)
+    effective_question = (
+        rewritten_question
+        if was_rewritten
+        else resolve_follow_up_question(payload.question, history)
+    )
 
     try:
         rag_result = generate_rag_answer(

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
 from ..prompts.rag_prompt import RAG_SYSTEM_INSTRUCTION, build_rag_prompt
 from .llm_service import LLMConfig, generate_response
+from .query_cache import build_cache_key, get_query_cache
 from .query_embedding import DEFAULT_MAX_QUERY_LENGTH, validate_query
 from .retrieval import RetrievalConfig, retrieve_relevant_chunks
 
@@ -308,6 +310,7 @@ def generate_rag_answer(
     k = cfg.default_top_k if top_k is None else top_k
 
     # Step 1: Validate customer question.
+    total_start = time.perf_counter()
     try:
         clean_question = validate_query(question, max_length=cfg.max_query_length)
     except ValueError as exc:
@@ -321,7 +324,24 @@ def generate_rag_answer(
             "error": str(exc),
         }
 
-    # Step 2: Retrieve relevant chunks from ChromaDB.
+    # Check TTL cache when using default live pipeline (never bypass mocks in tests).
+    use_cache = retriever_fn is None and llm_fn is None
+    cache = get_query_cache() if use_cache else None
+    cache_key = build_cache_key(clean_question, k, filters) if use_cache else ""
+    if cache is not None:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            cached["cache_hit"] = True
+            cached["total_ms"] = round((time.perf_counter() - total_start) * 1000, 2)
+            logger.info(
+                "RAG cache hit total_ms=%.2f status=%s",
+                cached["total_ms"],
+                cached.get("status"),
+            )
+            return cached
+
+    # Step 2: Retrieve relevant chunks from ChromaDB (+ BM25 hybrid fusion).
+    retrieval_start = time.perf_counter()
     active_retriever = retriever_fn or retrieve_relevant_chunks
     try:
         retrieval_payload = active_retriever(
@@ -341,6 +361,7 @@ def generate_rag_answer(
             "grounded": False,
             "error": str(exc),
         }
+    retrieval_ms = round((time.perf_counter() - retrieval_start) * 1000, 2)
 
     retrieved = retrieval_payload.get("results", [])
 
@@ -382,12 +403,14 @@ def generate_rag_answer(
     prompt = build_rag_prompt(question=clean_question, context=context_text)
 
     # Step 6: Generate answer via isolated LLM service.
+    llm_start = time.perf_counter()
     active_llm = llm_fn or generate_response
     llm_result = active_llm(
         prompt=prompt,
         system_instruction=RAG_SYSTEM_INSTRUCTION,
         **({"client": llm_client, "config": llm_config} if llm_fn is None else {}),
     )
+    llm_ms = round((time.perf_counter() - llm_start) * 1000, 2)
 
     if llm_result.get("status") != "success":
         return {
@@ -415,6 +438,7 @@ def generate_rag_answer(
     lower_answer = answer_text.lower()
     is_insufficient = any(marker in lower_answer for marker in _INSUFFICIENT_MARKERS)
 
+    total_ms = round((time.perf_counter() - total_start) * 1000, 2)
     response: dict[str, Any] = {
         "question": clean_question,
         "answer": answer_text,
@@ -423,9 +447,26 @@ def generate_rag_answer(
         "status": "insufficient_context" if is_insufficient else "success",
         "grounded": not is_insufficient and bool(included_chunks),
         "model": llm_result.get("model"),
+        "cache_hit": False,
+        "retrieval_ms": retrieval_ms,
+        "llm_ms": llm_ms,
+        "total_ms": total_ms,
     }
     if unsupported_inline:
         response["unsupported_citations_detected"] = unsupported_inline
     if unverified_values:
         response["unverified_financial_values"] = unverified_values
+
+    if cache is not None and response["status"] in ("success", "insufficient_context"):
+        cache.set(cache_key, response)
+
+    logger.info(
+        "RAG answer completed status=%s grounded=%s cache_hit=false retrieval_ms=%.2f llm_ms=%.2f total_ms=%.2f chunks=%d",
+        response["status"],
+        response["grounded"],
+        retrieval_ms,
+        llm_ms,
+        total_ms,
+        len(included_chunks),
+    )
     return response

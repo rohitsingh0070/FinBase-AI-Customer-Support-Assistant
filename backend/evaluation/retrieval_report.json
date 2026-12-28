@@ -1,20 +1,20 @@
 {
-  "evaluated_at_utc": "2026-12-27T11:32:58.688321+00:00",
+  "evaluated_at_utc": "2026-12-27T23:33:53.215054+00:00",
   "total_evaluation_questions": 8,
   "processed_questions": 8,
   "failed_questions": 0,
   "questions_with_relevant_results": 6,
   "questions_with_no_relevant_results": 2,
   "expected_source_match_rate": 1.0,
-  "precision_at_k": 0.0667,
-  "recall_at_k": 0.3333,
-  "mrr": 0.2083,
+  "precision_at_k": 0.1333,
+  "recall_at_k": 0.6667,
+  "mrr": 0.4167,
   "no_result_accuracy": 1.0,
   "metrics_note": "Precision@K, Recall@K, and MRR are computed only over cases with explicit expected_chunk_ids ground-truth labels.",
   "configured_top_k": 5,
-  "relevance_max_distance": 0.7,
-  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
-  "collection_name": "finbase_knowledge_base",
+  "relevance_max_distance": 0.4,
+  "embedding_model": "gemini-embedding-001",
+  "collection_name": "finbase_gemini_knowledge_base",
   "errors": [],
   "warnings": [],
   "case_results": [
@@ -31,11 +31,11 @@
         "sample_1.pdf"
       ],
       "top_distances": [
-        0.29604,
-        0.300072,
-        0.300968,
-        0.301122,
-        0.320511
+        0.234076,
+        0.241255,
+        0.241333,
+        0.24363,
+        0.244613
       ],
       "expected_source_matched": true,
       "chunk_label_hit": true
@@ -53,11 +53,11 @@
         "sample_2.pdf"
       ],
       "top_distances": [
-        0.382833,
-        0.395683,
-        0.396975,
-        0.399171,
-        0.404697
+        0.224935,
+        0.22607,
+        0.228927,
+        0.229833,
+        0.230057
       ],
       "expected_source_matched": true,
       "chunk_label_hit": false
@@ -75,14 +75,14 @@
         "sample_3.pdf"
       ],
       "top_distances": [
-        0.302023,
-        0.302429,
-        0.304812,
-        0.310216,
-        0.316759
+        0.19172,
+        0.218602,
+        0.239513,
+        0.242401,
+        0.242791
       ],
       "expected_source_matched": true,
-      "chunk_label_hit": false
+      "chunk_label_hit": true
     },
     {
       "id": "eval_savings_atm",
@@ -97,11 +97,11 @@
         "sample_4.pdf"
       ],
       "top_distances": [
-        0.21876,
-        0.23707,
-        0.23779,
-        0.242304,
-        0.248682
+        0.186329,
+        0.192513,
+        0.194062,
+        0.216079,
+        0.218979
       ],
       "expected_source_matched": true,
       "chunk_label_hit": false
@@ -119,14 +119,14 @@
         "sample_5.pdf"
       ],
       "top_distances": [
-        0.38609,
-        0.396813,
-        0.401525,
-        0.411313,
-        0.413299
+        0.315663,
+        0.328777,
+        0.331563,
+        0.334353,
+        0.334716
       ],
       "expected_source_matched": true,
-      "chunk_label_hit": false
+      "chunk_label_hit": true
     },
     {
       "id": "eval_kyc_dormancy",
@@ -141,11 +141,11 @@
         "sample_6.pdf"
       ],
       "top_distances": [
-        0.369214,
-        0.374221,
-        0.377659,
-        0.396493,
-        0.412912
+        0.278419,
+        0.281664,
+        0.283257,
+        0.283297,
+        0.28463
       ],
       "expected_source_matched": true,
       "chunk_label_hit": true

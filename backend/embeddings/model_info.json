@@ -1,12 +1,13 @@
 {
-  "model_name": "sentence-transformers/all-MiniLM-L6-v2",
-  "provider_library": "sentence-transformers",
-  "library_version": "5.7.0",
-  "embedding_dimension": 384,
+  "model_name": "gemini-embedding-001",
+  "provider_library": "google-genai",
+  "library_version": "2.23.0",
+  "embedding_dimension": 768,
   "intended_distance_metric": "cosine",
   "normalize_embeddings": true,
-  "batch_size": 32,
-  "device": "cpu",
-  "generated_at_utc": "2026-12-26T18:29:24.483934+00:00",
-  "note": "Embeddings are stored in JSONL format only; no vector database has been created in Stage 5."
+  "document_task_type": "RETRIEVAL_DOCUMENT",
+  "query_task_type": "RETRIEVAL_QUERY",
+  "batch_size": 50,
+  "generated_at_utc": "2026-12-27T23:32:04.998709+00:00",
+  "note": "Generated using Google Gemini Embeddings API via google-genai SDK (no local PyTorch/SentenceTransformers)."
 }

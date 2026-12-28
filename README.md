@@ -1,767 +1,647 @@
-# FinBase AI-Powered Customer Support Assistant
+# FinBase AI Customer Support Assistant
 
-**Stage 1: Project Foundation and Development Environment Setup**
+An **AI-powered FinTech Customer Support Assistant** built with **Retrieval-Augmented Generation (RAG)**, **FastAPI**, **ChromaDB**, **Google Gemini API (`google-genai`)**, **Neon PostgreSQL**, and **React (Vite)**.
 
-## 1. Project Overview
-
-FinBase is a fictional financial company. The goal of this project is to build an AI-Powered Customer Support Assistant using Retrieval-Augmented Generation (RAG) so users can ask questions about FinBase financial products and services and receive answers with source citations.
-
-This repository currently contains **Stage 1 only**:
-- A clean, modular FastAPI backend with configuration management, CORS, `/` and `/health` endpoints, and Pytest tests.
-- A React + Vite frontend welcome screen that connects to the backend `/health` endpoint and displays connection status.
-- Git ignore rules and environment variable templates.
-
-> **Note:** PDF ingestion, embeddings, ChromaDB, LLM integration, and the chat interface are intentionally **not** implemented yet. They will be built in later stages.
+Designed for the **ARTH – Python Full Stack Developer Assignment**, the assistant answers customer queries strictly from six official FinBase financial knowledge-base PDFs, shows verified source citations with confidence badges, safely abstains on unsupported questions, and runs comfortably within **Render Free (512 MB RAM)** by using **Gemini Embeddings API** instead of local PyTorch / Sentence Transformers.
 
 ---
 
-## 2. Project Structure
+## Table of Contents
+
+1. [Problem Statement](#1-problem-statement)
+2. [Project Overview](#2-project-overview)
+3. [Key Features](#3-key-features)
+4. [Technology Stack](#4-technology-stack)
+5. [System Architecture](#5-system-architecture)
+6. [RAG Pipeline Explanation](#6-rag-pipeline-explanation)
+7. [Dataset Description](#7-dataset-description)
+8. [Document Preprocessing & Chunking](#8-document-preprocessing--chunking)
+9. [Embedding Model (Gemini API)](#9-embedding-model-gemini-api)
+10. [Vector Database (ChromaDB)](#10-vector-database-chromadb)
+11. [Retrieval Strategy (Hybrid Search)](#11-retrieval-strategy-hybrid-search)
+12. [LLM & Grounded Prompt Strategy](#12-llm--grounded-prompt-strategy)
+13. [API Documentation](#13-api-documentation)
+14. [Installation & Setup](#14-installation--setup)
+15. [Environment Variables](#15-environment-variables)
+16. [Running Locally](#16-running-locally)
+17. [Testing & Evaluation Results](#17-testing--evaluation-results)
+18. [Deployment Guide (Render Free + Vercel/Netlify)](#18-deployment-guide-render-free--vercelnetlify)
+19. [Limitations](#19-limitations)
+20. [Future Improvements](#20-future-improvements)
+
+---
+
+## 1. Problem Statement
+
+General-purpose chatbots frequently hallucinate financial policies, interest rates, fees, and compliance rules from pretrained knowledge. In FinTech customer support, even a small numerical mistake (e.g. confusing `3%` with `3.49%`, or `T+2 business days` with calendar days) creates compliance and customer-trust risks.
+
+FinBase needs a grounded support assistant that:
+- Retrieves policy facts exclusively from its official knowledge-base documents.
+- Preserves exact financial figures, percentages, GST, currency values, and conditions.
+- Displays traceable source citations (document filename, page, section, and relevance score).
+- Clearly abstains when supporting policy information does not exist.
+
+---
+
+## 2. Project Overview
+
+The project consists of:
+- **Offline / Admin Ingestion Pipeline:** PyMuPDF PDF extraction → cleaning → structure-aware chunking → Gemini API embeddings (`gemini-embedding-001`, 768-dim) → persistent ChromaDB (`finbase_gemini_knowledge_base`).
+- **Online Query Pipeline:** Authenticated customer query → follow-up query rewriting (when needed) → TTL query cache check → Gemini query embedding → ChromaDB vector search (`max_distance=0.40`) + pure-Python BM25 / RRF hybrid fusion → grounded Gemini answer generation → verified citation mapping with similarity scores.
+- **Full-Stack Web App:** React/Vite customer chat UI, cookie-based JWT + CSRF auth, Neon PostgreSQL conversation history, and an Admin Dashboard for document management, user management, evaluation analytics, and system health.
+
+---
+
+## 3. Key Features
+
+### Core Requirements
+- Six FinBase financial PDFs indexed (`845` chunks, `0` errors).
+- Strictly grounded answers via Google Gemini with safe abstention on out-of-scope questions.
+- Verified backend-constructed citations (`document`, `page`, `section`, `chunk_id`).
+- Persistent conversation history per authenticated user (Neon PostgreSQL + Alembic).
+- Interactive React/Vite customer support interface with suggested questions, error handling, and reset.
+
+### Bonus & Production Features Implemented (`10 / 14`)
+- **Conversation memory** — PostgreSQL-backed `conversations` / `messages` tables + `conversation_memory.py`.
+- **Hybrid search (Vector + BM25)** — Pure-Python Okapi BM25 preserving financial tokens (`₹1,00,000`, `18%`, `T+2`, `15G`) fused with ChromaDB cosine results via weighted Reciprocal Rank Fusion (RRF).
+- **Follow-up query rewriting** — Rewrites short/referential follow-ups (e.g. `"What about senior citizens?"`) into standalone search queries using Gemini; skips standalone questions completely for zero extra cost/latency.
+- **Confidence / relevance scoring** — Backend returns `similarity_score` & `distance`; UI renders color-coded `% match` badges (`SourceCitations.jsx`).
+- **In-memory LRU + TTL query cache** — Caches repeated grounded responses (`max_entries=200`, `ttl_seconds=600`) to cut latency to ~0 ms and save Gemini API quota.
+- **Observability & latency logging** — HTTP middleware attaching `X-Request-ID` & `X-Response-Time-Ms` plus structured `retrieval_ms`, `llm_ms`, `total_ms`, and `cache_hit` logs.
+- **Evaluation dashboard** — Admin UI (`AdminEvaluation.jsx`) with background RAG evaluation jobs.
+- **Automated evaluation** — `test_retrieval.py --evaluate` and `test_rag.py --evaluate`.
+- **Unit & integration tests** — 14 backend pytest modules + frontend `node:test` suite.
+- **Cost & latency optimization** — Removed local PyTorch / `sentence-transformers` (~1.5 GB) in favor of Gemini Embeddings API (`768`-dim) so the backend fits **Render Free (512 MB RAM)**.
+
+---
+
+## 4. Technology Stack
+
+| Component | Technology | Purpose |
+|---|---|---|
+| Language | Python 3.11+ | Backend API & RAG pipeline |
+| Backend Framework | FastAPI + Uvicorn | REST API, middleware, Swagger docs |
+| PDF Extraction | PyMuPDF (`pymupdf`) | Page-level text extraction |
+| Embeddings | Google Gemini API (`gemini-embedding-001`, 768-dim) via `google-genai` | Lightweight cloud embeddings (no PyTorch) |
+| Vector Database | ChromaDB (`PersistentClient`) | Vector storage, cosine search & metadata filtering |
+| Hybrid Search | Pure-Python Okapi BM25 + RRF | Exact financial term & code boosting |
+| LLM | Google Gemini (`gemini-3.5-flash-lite`) via `google-genai` | Grounded answer generation & follow-up rewrite |
+| App Database | Neon PostgreSQL + SQLAlchemy 2.x + Psycopg 3 + Alembic | Users, sessions, conversations, uploaded docs |
+| Auth & Security | JWT (HttpOnly cookies) + bcrypt + CSRF tokens | Role-based auth (`user` / `admin`) |
+| Frontend | React 18 + Vite | Responsive chat UI & Admin Dashboard |
+| Testing | Pytest + `node:test` | Unit, integration, QA & evaluation tests |
+
+---
+
+## 5. System Architecture
+
+![FinBase System Architecture](docs/system-architecture.jpg)
+
+<details>
+<summary>View editable Mermaid source diagram</summary>
+
+```mermaid
+flowchart TB
+    subgraph Client["Presentation Layer (React 18 + Vite)"]
+        UI["Customer Chat UI<br/>(ChatWindow, ChatInput, SourceCitations + % Match Badges)"]
+        AUTH_UI["Auth Pages<br/>(Login / Register)"]
+        ADMIN_UI["Admin Dashboard<br/>(Overview, Users, Docs, Conversations, Evaluation, Health)"]
+    end
+
+    subgraph API["API & Security Layer (FastAPI + Uvicorn)"]
+        MW["Observability Middleware<br/>(X-Request-ID, X-Response-Time-Ms, Latency Logs)"]
+        CORS["CORS + Cookie Auth + CSRF Verification"]
+        ROUTES["REST Routes<br/>/api/auth · /api/chat · /api/conversations · /api/admin · /health"]
+    end
+
+    subgraph RAG["RAG Query Pipeline (Zero-PyTorch, Render Free Ready)"]
+        REWRITE["Follow-up Query Rewriter<br/>(Gemini, triggered only for follow-ups)"]
+        CACHE["LRU + TTL Query Cache<br/>(200 entries · 600s TTL)"]
+        QEMB["Query Embedding Service<br/>(gemini-embedding-001 · 768-dim · RETRIEVAL_QUERY)"]
+        RET["Hybrid Retriever<br/>(ChromaDB Cosine max_distance=0.40 + BM25 RRF)"]
+        CTX["Context Builder<br/>(Deduplication + 6500-char budget)"]
+        LLM["Grounded Answer Generator<br/>(gemini-3.5-flash-lite)"]
+        GUARD["Hallucination Safeguards<br/>(Citation & Financial Value Checks)"]
+    end
+
+    subgraph Ingest["Document Ingestion Pipeline (Offline CLI / Admin Upload)"]
+        PDF["FinBase PDFs (sample_1..6.pdf)<br/>& Admin Uploaded PDFs"]
+        EXTRACT["PyMuPDF Extractor<br/>(page + source + category)"]
+        CLEAN["Text Preprocessing<br/>(preserve ₹, %, GST, T+2, headings)"]
+        CHUNK["Structure-Aware Chunking<br/>(845 chunks · deterministic IDs)"]
+        DEMB["Document Embedding Service<br/>(gemini-embedding-001 · RETRIEVAL_DOCUMENT)"]
+    end
+
+    subgraph Storage["External Services & Storage Layer"]
+        CHROMA[("ChromaDB Persistent Store<br/>finbase_gemini_knowledge_base (845 × 768-dim)")]
+        BM25[("Pure-Python BM25 Index<br/>(loaded from chunks.jsonl)")]
+        PG[("Neon PostgreSQL<br/>users · user_sessions · conversations · messages · uploaded_documents")]
+        GEMINI["Google Gemini API<br/>(google-genai SDK)"]
+    end
+
+    UI --> MW
+    AUTH_UI --> MW
+    ADMIN_UI --> MW
+    MW --> CORS --> ROUTES
+
+    ROUTES --> PG
+    ROUTES --> REWRITE --> CACHE
+    CACHE -- "miss" --> QEMB --> GEMINI
+    QEMB --> RET
+    CHROMA --> RET
+    BM25 --> RET
+    RET --> CTX --> LLM --> GEMINI
+    LLM --> GUARD --> CACHE
+    GUARD --> ROUTES
+
+    PDF --> EXTRACT --> CLEAN --> CHUNK
+    CHUNK --> DEMB --> GEMINI
+    DEMB --> CHROMA
+    CHUNK --> BM25
+    ROUTES -. "admin PDF upload" .-> PDF
+```
+
+</details>
+
+---
+
+## 5.1 Project Folder Structure
 
 ```text
-finbase-customer-support-assistant/
+FinBase-AI Power-Support-Assistance Support/
+├── .gitignore
+├── README.md
+├── requirement.txt                         # Root copy of backend dependencies
+│
 ├── backend/
+│   ├── .env                                # Local secrets (gitignored)
+│   ├── .env.example                        # Safe environment variable template
+│   ├── alembic.ini                         # Alembic migration config
+│   ├── requirements.txt                    # Backend Python dependencies (no PyTorch)
+│   │
+│   ├── alembic/
+│   │   ├── env.py
+│   │   ├── script.py.mako
+│   │   └── versions/
+│   │       └── 0001_initial_schema.py      # Initial PostgreSQL schema migration
+│   │
 │   ├── app/
 │   │   ├── __init__.py
-│   │   ├── main.py            # FastAPI app entry point (/ and /health)
-│   │   ├── config.py          # Environment-based configuration
+│   │   ├── config.py                       # Pydantic env settings
+│   │   ├── database.py                     # SQLAlchemy engine & session (Neon PostgreSQL)
+│   │   ├── main.py                         # FastAPI app, CORS, lifespan & observability middleware
+│   │   │
+│   │   ├── models/
+│   │   │   ├── __init__.py
+│   │   │   └── entities.py                 # User, UserSession, Conversation, Message, UploadedDocument
+│   │   │
+│   │   ├── prompts/
+│   │   │   ├── __init__.py
+│   │   │   └── rag_prompt.py               # Grounded FinBase system instruction & prompt builder
+│   │   │
 │   │   ├── routes/
-│   │   │   └── __init__.py    # Future API route modules
-│   │   ├── services/
-│   │   │   └── __init__.py    # Future RAG & business logic services
-│   │   └── schemas/
-│   │       └── __init__.py    # Future Pydantic request/response models
-│   ├── data/                  # Future storage for knowledge-base PDFs
-│   ├── vector_store/          # Future ChromaDB persistence directory
-│   ├── requirements.txt       # Stage 1 Python dependencies
-│   └── .env.example           # Example backend environment variables
+│   │   │   ├── __init__.py
+│   │   │   ├── auth.py                     # /api/auth (register, login, logout, me, refresh)
+│   │   │   ├── chat.py                     # /api/chat, /api/conversations, /api/health
+│   │   │   ├── admin_dashboard.py          # /api/admin (overview, users, conversations, eval, health)
+│   │   │   └── admin_documents.py          # /api/admin/documents (PDF upload & deletion)
+│   │   │
+│   │   ├── schemas/
+│   │   │   ├── __init__.py
+│   │   │   ├── auth_schema.py              # Auth & admin request/response schemas
+│   │   │   └── chat_schema.py              # ChatRequest, ChatResponse, SourceReference (+ score/distance)
+│   │   │
+│   │   └── services/
+│   │       ├── __init__.py
+│   │       ├── auth_service.py             # JWT, bcrypt, HttpOnly cookies, CSRF checks
+│   │       ├── document_loader.py          # PyMuPDF page-level PDF extraction
+│   │       ├── preprocessing.py            # Cleaning preserving financial symbols & headings
+│   │       ├── chunking.py                 # Structure-aware chunking with metadata
+│   │       ├── embedding_service.py        # Gemini Embeddings API (batching, retryDelay, checkpointing)
+│   │       ├── query_embedding.py          # Gemini query embedding (RETRIEVAL_QUERY)
+│   │       ├── vector_store.py             # ChromaDB PersistentClient & safe upsert/rebuild
+│   │       ├── hybrid_search.py            # Pure-Python Okapi BM25 + weighted RRF fusion
+│   │       ├── retrieval.py                # Thresholded ChromaDB + BM25 hybrid retrieval
+│   │       ├── query_rewriter.py           # Selective follow-up query rewriter (Gemini)
+│   │       ├── query_cache.py              # Thread-safe LRU + TTL in-memory query cache
+│   │       ├── llm_service.py              # Google Gemini answer generation service
+│   │       ├── rag_pipeline.py             # Full RAG orchestration, grounding & latency tracking
+│   │       ├── conversation_memory.py      # Conversation IDs & fallback follow-up resolution
+│   │       ├── document_storage.py         # Local / S3-compatible PDF storage backend
+│   │       ├── document_ingestion_service.py # Admin PDF upload -> Stages 2–6 pipeline
+│   │       ├── rag_evaluation.py           # Automated RAG evaluation metrics
+│   │       └── evaluation_jobs.py          # Background admin evaluation runner
+│   │
+│   ├── data/
+│   │   ├── sample_1.pdf                    # Fixed Deposits & Wealth Products
+│   │   ├── sample_2.pdf                    # Payments, UPI & Refund Settlement
+│   │   ├── sample_3.pdf                    # Credit Cards
+│   │   ├── sample_4.pdf                    # Savings Accounts & Banking Operations
+│   │   ├── sample_5.pdf                    # Personal Loans
+│   │   ├── sample_6.pdf                    # KYC, Compliance & Security
+│   │   └── uploads/                        # Admin-uploaded PDFs (gitignored)
+│   │
+│   ├── extracted/
+│   │   ├── extracted_pages.jsonl
+│   │   └── extraction_report.json
+│   ├── processed/
+│   │   ├── processed_pages.jsonl
+│   │   └── preprocessing_report.json
+│   ├── chunks/
+│   │   ├── chunks.jsonl                    # 845 structured chunks
+│   │   └── chunking_report.json
+│   ├── embeddings/
+│   │   ├── embeddings.jsonl                # 845 × 768-dim Gemini vectors
+│   │   ├── embedding_report.json
+│   │   └── model_info.json
+│   ├── vector_store/
+│   │   ├── chroma_db/                      # Persistent ChromaDB (gitignored, built from embeddings.jsonl)
+│   │   └── vector_store_report.json
+│   ├── evaluation/
+│   │   ├── retrieval_test_cases.json
+│   │   ├── retrieval_report.json           # Live Gemini retrieval evaluation report
+│   │   ├── rag_test_cases.json
+│   │   └── rag_evaluation_report.json
+│   └── scripts/
+│       ├── extract_pdfs.py                 # Stage 2 CLI
+│       ├── preprocess_documents.py         # Stage 3 CLI
+│       ├── chunk_documents.py              # Stage 4 CLI
+│       ├── generate_embeddings.py          # Stage 5 CLI (Gemini, restartable & checkpointed)
+│       ├── ingest_vector_store.py          # Stage 6 CLI (ChromaDB build/rebuild)
+│       ├── test_retrieval.py               # Stage 7 CLI query & evaluation
+│       ├── test_rag.py                     # Stage 8 CLI RAG evaluation
+│       └── create_admin.py                 # Bootstrap admin user in PostgreSQL
+│
 ├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── BrandLogo.jsx
-│   │   │   └── StatusIndicator.jsx
-│   │   ├── App.jsx            # Welcome screen & backend health check
-│   │   ├── App.css
-│   │   ├── index.css
-│   │   └── main.jsx
-│   ├── .env.example           # Example frontend environment variables
+│   ├── .env                                # Local VITE_API_BASE_URL= (uses Vite proxy)
+│   ├── .env.example
 │   ├── index.html
 │   ├── package.json
-│   └── vite.config.js
-├── tests/
-│   └── test_main.py           # Pytest tests for / and /health
-├── .gitignore
-└── README.md
+│   ├── package-lock.json
+│   ├── vite.config.js                      # Dev proxy: /api & /health -> 127.0.0.1:8000
+│   └── src/
+│       ├── main.jsx
+│       ├── App.jsx
+│       ├── App.css
+│       ├── index.css
+│       ├── hooks/
+│       │   ├── useAuth.js
+│       │   └── useChat.js
+│       ├── services/
+│       │   ├── api.js
+│       │   └── api.test.js                 # Frontend unit tests (6/6 passed)
+│       └── components/
+│           ├── BrandLogo.jsx
+│           ├── ChatInput.jsx
+│           ├── ChatMessage.jsx
+│           ├── ChatSidebar.jsx
+│           ├── ChatWindow.jsx
+│           ├── ErrorMessage.jsx
+│           ├── LoadingIndicator.jsx
+│           ├── LoginPage.jsx
+│           ├── RegisterPage.jsx
+│           ├── SourceCitations.jsx         # Consolidated citations + % match badges
+│           ├── StatusIndicator.jsx
+│           ├── AdminDocumentsPage.jsx
+│           └── admin/
+│               ├── AdminDashboard.jsx
+│               ├── AdminOverview.jsx
+│               ├── AdminUsers.jsx
+│               ├── AdminConversations.jsx
+│               ├── AdminEvaluation.jsx
+│               └── AdminSystemHealth.jsx
+│
+├── tests/                                  # 14 Pytest modules
+│   ├── test_main.py
+│   ├── test_document_loader.py
+│   ├── test_preprocessing.py
+│   ├── test_chunking.py
+│   ├── test_embedding_service.py           # Mocked Gemini Embeddings tests (13 tests)
+│   ├── test_vector_store.py
+│   ├── test_retrieval_service.py
+│   ├── test_rag_pipeline.py
+│   ├── test_rag_enhancements.py            # BM25/RRF, query rewrite, TTL cache, observability (7 tests)
+│   ├── test_rag_quality.py
+│   ├── test_chat_api.py
+│   ├── test_end_to_end_qa.py
+│   ├── test_auth_and_admin.py
+│   └── test_admin_dashboard.py
+│
+└── docs/                                   # Detailed technical & stage guides
+    ├── ADMIN_API_DOCUMENTATION.md
+    ├── ADMIN_DASHBOARD.md
+    ├── AUTHENTICATION_GUIDE.md
+    ├── DEPLOYMENT.md
+    ├── NEON_DATABASE_SETUP.md
+    ├── PDF_UPLOAD_GUIDE.md
+    ├── RAG_EVALUATION_DASHBOARD.md
+    ├── RAG_EVALUATION_RESULTS.md
+    ├── STAGE_11_QA_REPORT.md
+    └── UPDATED_ARCHITECTURE.md
 ```
 
 ---
 
-## 3. Technology Stack
+## 6. RAG Pipeline Explanation
 
-**Backend**
-- Python 3.11 (or compatible version)
-- FastAPI
-- Uvicorn
-- Pydantic
-- python-dotenv
-
-**Frontend**
-- React.js
-- Vite
-- JavaScript
-- CSS
-
-**Development & Testing**
-- Git
-- Pytest
-- HTTPX
+1. **Question Validation** — Trims, rejects empty/oversized inputs, checks auth & CSRF.
+2. **Follow-up Rewrite** — If conversation history exists and the query is short/referential, Gemini rewrites it into a standalone search query (with safe fallback).
+3. **Cache Lookup** — Checks normalized query + `top_k` + filters in the in-memory TTL cache.
+4. **Query Embedding** — Generates a normalized `768`-dim Gemini vector (`task_type="RETRIEVAL_QUERY"`).
+5. **Hybrid Retrieval** — Queries ChromaDB (`cosine`, `max_distance=0.40`) and fuses accepted hits with pure-Python Okapi BM25 scores via weighted RRF (`0.7` vector / `0.3` BM25). Only chunks that pass the semantic distance gate are returned, preventing keyword noise from breaking out-of-scope abstention.
+6. **Context Assembly** — Deduplicates exact and near-duplicate chunks while preserving verbatim financial figures and metadata within a character budget (`max_context_chars=6500`).
+7. **Grounded Generation & Verification** — Prompts Gemini to answer strictly from retrieved context, verifies inline citations and financial tokens deterministically, attaches backend-constructed `SourceReference` metadata, and caches valid responses.
 
 ---
 
-## 4. Prerequisites
+## 7. Dataset Description
 
-Before running the project, make sure you have:
-- **Python 3.11+** installed (`python --version`)
-- **Node.js 18+** and **npm** installed (`node --version`, `npm --version`)
-- **Git** installed (`git --version`)
-
----
-
-## 5. Backend Installation (Windows PowerShell)
-
-Open PowerShell and navigate into the project's `backend` folder:
-
-```powershell
-cd finbase-customer-support-assistant\backend
-```
-
-1. **Create a Python virtual environment** (keeps project packages isolated from your system Python):
-
-```powershell
-python -m venv venv
-```
-
-2. **Activate the virtual environment**:
-
-```powershell
-.\venv\Scripts\Activate.ps1
-```
-
-> If PowerShell blocks script execution, run this once for your current terminal session and retry:
-> `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process`
-
-3. **Install Stage 1 dependencies**:
-
-```powershell
-pip install -r requirements.txt
-```
-
-4. **Create your local `.env` file** from the example template:
-
-```powershell
-Copy-Item .env.example .env
-```
+| File | Category Slug | Subject | Chunks |
+|---|---|---|---|
+| `sample_1.pdf` | `fixed_deposits_wealth` | Fixed Deposits & Wealth Products | `139` |
+| `sample_2.pdf` | `payments_upi_refunds` | Payments, UPI & Refund Settlement | `133` |
+| `sample_3.pdf` | `credit_cards` | Credit Cards | `151` |
+| `sample_4.pdf` | `savings_banking_operations` | Savings Accounts & Banking Operations | `136` |
+| `sample_5.pdf` | `personal_loans` | Personal Loans | `143` |
+| `sample_6.pdf` | `kyc_compliance_security` | KYC, Compliance & Security | `143` |
+| **Total** | **6 categories** | **All FinBase policies** | **`845`** |
 
 ---
 
-## 6. Backend Run Instructions
+## 8. Document Preprocessing & Chunking
 
-With the virtual environment activated inside `backend/`:
-
-```powershell
-uvicorn app.main:app --reload
-```
-
-Or from the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-.\backend\venv\Scripts\uvicorn.exe backend.app.main:app --reload
-```
-
-The backend API will run at:
-- API Root: `http://localhost:8000/`
-- Health Check: `http://localhost:8000/health`
-- Interactive Docs (Swagger UI): `http://localhost:8000/docs`
+- **Extraction:** `backend/app/services/document_loader.py` extracts page-by-page text with source filename, page number, and category metadata.
+- **Cleaning:** `backend/app/services/preprocessing.py` removes redundant whitespace/line breaks while preserving section headings, policy clauses, currency (`₹`), percentages (`%`), GST, and timelines (`T+2`).
+- **Chunking:** `backend/app/services/chunking.py` creates structure-aware chunks (`backend/chunks/chunks.jsonl`) with deterministic IDs (`chunk_id`), `source`, `category`, `page`, `page_start`, `page_end`, `pages`, `section`, and `chunk_index`.
 
 ---
 
-## 7. Frontend Installation & Run Instructions
+## 9. Embedding Model (Gemini API)
 
-Open a **second** PowerShell terminal and navigate to `frontend/`:
+- **Provider:** `google-genai` SDK (`backend/app/services/embedding_service.py`)
+- **Model:** `gemini-embedding-001`
+- **Dimension:** `768` (L2-normalized for cosine similarity)
+- **Task Types:** `RETRIEVAL_DOCUMENT` for chunks, `RETRIEVAL_QUERY` for customer questions
+- **Reliability:** Batch processing (`batch_size=50`), restartable checkpointing to `backend/embeddings/embeddings.jsonl` after every batch, validation against NaN/Inf/dimension mismatch, secret-sanitized errors, and exponential backoff that honors Google's `retryDelay` hint on `429 RESOURCE_EXHAUSTED`.
+- **Why Gemini instead of Sentence Transformers:** Removing `sentence-transformers` eliminates ~1.5 GB of PyTorch/CUDA dependencies and drops runtime memory so the backend fits on **Render Free (512 MB RAM)** — while **doubling** retrieval `Precision@5`, `Recall@5`, and `MRR`.
+
+---
+
+## 10. Vector Database (ChromaDB)
+
+- **Persistence path:** `backend/vector_store/chroma_db` (configurable via `CHROMA_PERSIST_DIR`)
+- **Active collection:** `finbase_gemini_knowledge_base` (configurable via `CHROMA_COLLECTION_NAME`)
+- **Distance metric:** `cosine`
+- **Indexed records:** `845 / 845` (`0` failed, `sample verification: passed`)
+- **Isolation:** Dedicated Gemini collection ensures old 384-dim Sentence Transformer vectors are never mixed with 768-dim Gemini vectors.
+
+---
+
+## 11. Retrieval Strategy (Hybrid Search)
+
+- **Primary gate:** ChromaDB cosine similarity with empirically tuned `max_distance=0.40` (in-domain FinBase queries scored `0.186–0.335`; out-of-scope queries scored `0.446–0.490`).
+- **Secondary boost:** Pure-Python Okapi BM25 (`backend/app/services/hybrid_search.py`) fused via weighted RRF (`0.7` vector + `0.3` BM25). Never introduces chunks rejected by the semantic distance threshold.
+- **Metadata filtering:** Supports optional `category` and `source` filters.
+
+---
+
+## 12. LLM & Grounded Prompt Strategy
+
+- **Provider:** `google-genai` SDK (`backend/app/services/llm_service.py`)
+- **Model:** `gemini-3.5-flash-lite` (env-configurable via `GEMINI_MODEL`)
+- **Safeguards:**
+  - System instruction enforces answering strictly from retrieved context.
+  - Refuses to call the LLM when no chunks meet `max_distance=0.40`.
+  - Backend constructs citations strictly from retrieved metadata — never trusts LLM-invented citations.
+  - Deterministic post-check flags unverified financial values and unsupported inline citations.
+  - Prompt-injection safe: retrieved documents and user questions are treated purely as data.
+
+---
+
+## 13. API Documentation
+
+Interactive Swagger UI is available at `http://127.0.0.1:8000/docs`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/` | Root service info |
+| `GET` | `/health` | Lightweight liveness check |
+| `GET` | `/api/health` | Detailed dependency readiness (ChromaDB, DB, LLM) |
+| `POST` | `/api/auth/register` | Create user account (sets HttpOnly cookies + CSRF) |
+| `POST` | `/api/auth/login` | Sign in |
+| `POST` | `/api/auth/logout` | Revoke refresh session & clear cookies |
+| `GET` | `/api/auth/me` | Current authenticated user |
+| `POST` | `/api/chat` | Ask a question (returns answer, sources with scores, grounded flag) |
+| `GET` | `/api/conversations` | List user conversations |
+| `GET` | `/api/chat/{conversation_id}/history` | Fetch conversation history |
+| `DELETE` | `/api/chat/{conversation_id}` | Delete a conversation |
+| `POST` | `/api/admin/documents/upload` | Admin PDF upload → extract → chunk → Gemini embed → ChromaDB |
+| `GET` | `/api/admin/*` | Admin overview, users, documents, conversations, evaluation & health |
+
+Every response includes `X-Request-ID` and `X-Response-Time-Ms` headers.
+
+---
+
+## 14. Installation & Setup
+
+### Prerequisites
+- Python `3.11+`
+- Node.js `18+`
+- A **Google Gemini API key** (`GEMINI_API_KEY`)
+- A **Neon PostgreSQL** database (`DATABASE_URL` & `DATABASE_URL_UNPOOLED`)
+
+### Install Dependencies
 
 ```powershell
-cd finbase-customer-support-assistant\frontend
-```
+# Recommended: create and activate a virtual environment
+python -m venv backend/venv
+.\backend\venv\Scripts\Activate.ps1
 
-1. **Install dependencies**:
+# Install backend dependencies (no PyTorch!)
+python -m pip install -r backend/requirements.txt
 
-```powershell
+# Install frontend dependencies
+cd frontend
 npm install
+cd ..
 ```
-
-2. **Create your local `.env` file** from the example template:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-3. **Start the Vite development server**:
-
-```powershell
-npm run dev
-```
-
-Open your browser at `http://localhost:5173`.
 
 ---
 
-## 8. Environment Variables
+## 15. Environment Variables
 
-### Backend (`backend/.env`)
-Copied from `backend/.env.example`:
-- `APP_NAME` — Display name for the FastAPI application (`FinBase Customer Support Assistant`).
-- `ENVIRONMENT` — Current runtime environment (`development`).
-- `APP_VERSION` — API version string (`0.1.0`).
-- `CORS_ORIGINS` — Comma-separated list of allowed frontend origins (`http://localhost:5173`).
+### Backend (`backend/.env` — copy from `backend/.env.example`)
+
+```env
+APP_NAME=FinBase Customer Support Assistant
+ENVIRONMENT=development
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+FRONTEND_URL=http://localhost:5173
+
+# Neon PostgreSQL
+DATABASE_URL=
+DATABASE_URL_UNPOOLED=
+
+# Auth (generate: python -c "import secrets; print(secrets.token_urlsafe(48))")
+JWT_SECRET_KEY=
+ACCESS_TOKEN_EXPIRE_MINUTES=15
+REFRESH_TOKEN_EXPIRE_DAYS=7
+COOKIE_SECURE=false
+COOKIE_SAMESITE=lax
+CSRF_PROTECTION_ENABLED=true
+
+# Gemini API (Embeddings + Answer Generation)
+GEMINI_API_KEY=your_api_key_here
+GEMINI_MODEL=gemini-3.5-flash-lite
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+GEMINI_EMBEDDING_DIM=768
+GEMINI_EMBEDDING_BATCH_SIZE=50
+GEMINI_EMBEDDING_NORMALIZE=true
+GEMINI_EMBEDDING_MAX_RETRIES=4
+GEMINI_EMBEDDING_RETRY_BASE_SECONDS=1.5
+GEMINI_EMBEDDING_TIMEOUT_SECONDS=60
+
+# ChromaDB Vector Store
+CHROMA_COLLECTION_NAME=finbase_gemini_knowledge_base
+CHROMA_PERSIST_DIR=backend/vector_store/chroma_db
+RAG_TOP_K=8
+```
 
 ### Frontend (`frontend/.env`)
-Copied from `frontend/.env.example`:
-- `VITE_API_BASE_URL` — Base URL of the FastAPI backend (`http://localhost:8000`).
-
-> **Security:** Never commit `.env` files or real API keys to Git. Both `.env` files are excluded by `.gitignore`.
-
----
-
-## 9. How to Test Backend Connectivity
-
-### Option A: Automated tests (Pytest)
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-.\backend\venv\Scripts\pytest.exe -v
-```
-
-### Option B: Browser / PowerShell
-With the backend running:
-
-```powershell
-Invoke-RestMethod http://localhost:8000/health
-```
-
-Expected response:
-
-```json
-{
-  "status": "healthy",
-  "application": "FinBase Customer Support Assistant",
-  "environment": "development"
-}
-```
-
-### Option C: From the React frontend
-With **both** the backend (`:8000`) and frontend (`:5173`) running:
-- Open `http://localhost:5173`.
-- You should see **`Backend connected.`**
-- If you stop the backend and click **Check again**, it will display **`Backend unavailable.`**
-
----
-
-## 10. Stage 2 — PDF Loading and Text Extraction
-
-Stage 2 extracts raw text from all six FinBase knowledge-base PDFs while preserving document metadata, one-based page numbers, and Unicode symbols (such as `₹`).
-
-> **Scope:** Chunking, embeddings, ChromaDB, retrieval, OCR, LLM integration, and frontend chat are intentionally **not** implemented yet.
-
-### Where to Place the Six PDFs
-
-Place all six PDF files inside `backend/data/`:
-
-| Filename | Category Metadata | Topic |
-| --- | --- | --- |
-| `sample_1.pdf` | `fixed_deposits_wealth` | Fixed Deposits & Wealth Products |
-| `sample_2.pdf` | `payments_upi_refunds` | Payments, UPI & Refund Settlement |
-| `sample_3.pdf` | `credit_cards` | Credit Cards |
-| `sample_4.pdf` | `savings_banking_operations` | Savings Accounts & Banking Operations |
-| `sample_5.pdf` | `personal_loans` | Personal Loans |
-| `sample_6.pdf` | `kyc_compliance_security` | KYC, Compliance & Security |
-
-### How Extraction Works
-
-- `backend/app/services/document_loader.py` uses **PyMuPDF** (`pymupdf`) to open each PDF and iterate over every page using 1-based page numbers.
-- Each page is kept as a separate JSON object (including empty pages) so no content is silently dropped.
-- Raw text is preserved faithfully without aggressive rewriting or cleanup.
-- Missing, invalid, corrupted, or password-protected PDFs are logged and recorded without stopping processing of valid PDFs.
-
-### How to Run the Extraction Script
-
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-.\backend\venv\Scripts\python.exe backend\scripts\extract_pdfs.py
-```
-
-The script exits with code `0` when all six expected PDFs are processed without errors, and a non-zero exit code if any file is missing or fails extraction.
-
-### Output Files
-
-Generated automatically inside `backend/extracted/`:
-- `extracted_pages.jsonl` — UTF-8 JSON Lines file (one page record per line). Each record includes `text` and `metadata` (`source`, `page`, `category`, `char_count`).
-- `extraction_report.json` — summary report with total/per-document page counts, character counts, empty/short pages (`< 50` chars), table layout warnings, missing files, and errors.
-
-### How to Read the Extraction Report
-
-- `complete`: `true` only when all 6 expected PDFs succeeded with zero errors.
-- `empty_pages` / `short_pages`: pages with little or no text — review for possible scanned images needing OCR in a future stage.
-- `table_warnings`: pages flagged heuristically for potential table formatting/alignment issues — verify rows and columns manually against the original PDF.
-- `per_document_stats`: page counts, character totals, and empty/short page counts per file.
-
-### Known Limitations
-
-- **Table extraction:** Plain text extraction does not guarantee accurate table row/column alignment. Always verify flagged financial tables (rates, limits, fees) against the original PDFs.
-- **Scanned PDFs / images:** OCR is not implemented in Stage 2; pages containing only scanned images will appear empty or very short and are flagged for review.
-- **Encoding edge cases:** PDFs with custom/broken font encodings may produce unexpected characters; inspect `extraction_report.json` and sample pages whenever new PDFs are added.
-
----
-
-## 11. Stage 3 — Text Cleaning and Preprocessing
-
-Stage 3 cleans and normalizes the extracted page text from Stage 2 without altering financial figures, policy meaning, or document structure.
-
-> **Scope:** Chunking, text splitters, embeddings, ChromaDB, retrieval, LLM integration, chat API, OCR, and React changes are intentionally **not** implemented yet.
-
-### Extraction vs. Preprocessing
-
-- **Stage 2 (Extraction):** Reads raw text page-by-page from PDFs into `backend/extracted/extracted_pages.jsonl`.
-- **Stage 3 (Preprocessing):** Normalizes Unicode, removes clearly meaningless control/divider artifacts, cleans excess whitespace, preserves document structure, checks for financial-token drift, and keeps `original_text` alongside the cleaned `text`.
-
-### Input and Output Files
-
-- **Input (unchanged):** `backend/extracted/extracted_pages.jsonl`
-- **Outputs:**
-  - `backend/processed/processed_pages.jsonl` — one cleaned page record per line, containing `text`, `original_text`, and preserved `metadata` (`source`, `page`, `category`, plus `preprocessing` stats and warnings).
-  - `backend/processed/preprocessing_report.json` — summary of input/processed counts, empty/warned pages, financial token mismatch count, transformations performed, per-document statistics, and errors.
-
-### Cleaning Operations & Financial Safeguards
-
-1. **Unicode normalization (`NFC`)** — non-destructive; preserves `₹`, currency, and math symbols.
-2. **Artifact removal** — drops non-printable control characters and standalone decorative divider lines only.
-3. **Whitespace cleaning** — removes trailing/excess spaces and collapses 3+ blank lines while keeping paragraph boundaries intact.
-4. **Structure preservation** — keeps headings, subheadings, numbered lists, bullet items, FAQs, policy codes, and table values intact without guessing rewritten table layouts.
-5. **Financial value safeguard** — compares key financial tokens (`₹` amounts, percentages, `T+N` timelines, comma-formatted numbers) between `original_text` and cleaned `text` and logs a warning if any differ.
-
-### How to Run the Preprocessing Script
-
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-.\backend\venv\Scripts\python.exe backend\scripts\preprocess_documents.py
-```
-
-The script exits with code `0` when all records process cleanly, and a non-zero exit code if the input file is missing, unreadable, or contains malformed/failed records.
-
-### How to Run Tests
-
-```powershell
-.\backend\venv\Scripts\pytest.exe -v
-```
-
-### Known Limitations
-
-- **Table alignment:** Flattened tables extracted from PDFs remain flagged for manual review; Stage 3 does not guess or rewrite tabular layouts.
-- **No OCR:** Empty or scanned-image pages are preserved and reported rather than OCR-processed.
-
----
-
-## 12. Stage 4 — Document Chunking and Metadata
-
-Stage 4 splits the preprocessed page records from Stage 3 into smaller, coherent text chunks suitable for embedding and semantic search in upcoming RAG stages.
-
-> **Scope:** Embeddings, Sentence Transformers, ChromaDB, vector search, LLM/Gemini integration, RAG chat endpoints, React UI changes, and deployment are intentionally **not** implemented yet.
-
-### Why Chunking Matters for RAG
-
-- LLMs and embedding models work best on focused, self-contained passages rather than entire 25-page PDFs.
-- **Chunk size** (`700` characters default) keeps each chunk focused on a single concept or clause.
-- **Chunk overlap** (`100` characters default) carries trailing context into the next chunk so ideas spanning boundaries are not lost.
-- **Structure-aware splitting** prioritizes paragraph breaks, newlines, sentence boundaries, and spaces before ever splitting characters, keeping FAQ Q&A pairs, headings, lists, and financial values intact.
-
-### Output Files
-
-Generated inside `backend/chunks/`:
-- `chunks.jsonl` — UTF-8 JSON Lines file (one chunk record per line).
-- `chunking_report.json` — summary metrics (total pages, total chunks, per-document/category counts, average/min/max lengths, config, warnings, errors).
-
-### Metadata Attached to Every Chunk
-
-- `chunk_id` — deterministic SHA-256-based unique ID (stable across repeated runs).
-- `text` — chunk content (preserving exact financial figures, symbols, dates, and policy codes).
-- `metadata`:
-  - `source`: original PDF filename
-  - `category`: document category
-  - `page`, `page_start`, `page_end`, `pages`: full page provenance
-  - `chunk_index`: sequential index within the source document
-  - `section`: detected section heading (carried forward within each document when available)
-
-### How to Run the Chunking Script
-
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-.\backend\venv\Scripts\python.exe backend\scripts\chunk_documents.py
-```
-
-### How to Run Tests
-
-```powershell
-.\backend\venv\Scripts\pytest.exe -v
-```
-
----
-
-## 13. Stage 5 — Text Embeddings Generation
-
-Stage 5 converts the document chunks from Stage 4 into numerical vector embeddings using a pretrained Sentence Transformers model and saves them in reusable UTF-8 JSONL format.
-
-> **Scope:** Vector databases (ChromaDB/FAISS), semantic search, retrieval, query embedding APIs, LLM/Gemini integration, RAG chat endpoints, React UI changes, and deployment are intentionally **not** implemented yet.
-
-### What Embeddings Are & Why RAG Needs Them
-
-- An **embedding** is a fixed-length list of floating-point numbers representing the semantic meaning of a text chunk.
-- Later stages will compare a customer question's embedding against chunk embeddings (using **cosine similarity**) to find the most relevant FinBase policy sections.
-
-### Model & Configuration
-
-- **Model:** `sentence-transformers/all-MiniLM-L6-v2` (CPU by default, loaded once per execution)
-- **Batch size:** `32` (processes chunks in batches to manage memory)
-- **Normalization:** `true` (L2-normalized vectors for cosine similarity)
-- **Input (unchanged):** `backend/chunks/chunks.jsonl`
-
-### Output Files
-
-Generated inside `backend/embeddings/`:
-- `embeddings.jsonl` — UTF-8 JSON Lines file where each record keeps `chunk_id`, exact `text`, exact `metadata`, and the numeric `embedding` array.
-- `embedding_report.json` — counts, per-document totals, dimension, batch size, device, timing, warnings, and errors.
-- `model_info.json` — model name, library version, embedding dimension, intended distance metric (`cosine`), normalization setting, device, and timestamp.
-
-### How to Execute Stage 5
-
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-.\backend\venv\Scripts\python.exe backend\scripts\generate_embeddings.py
-```
-
-### How to Run Tests
-
-```powershell
-.\backend\venv\Scripts\pytest.exe -v
-```
-
----
-
-## 14. Stage 6 — Vector Database Setup and Storage (ChromaDB)
-
-Stage 6 stores the Stage 5 embeddings, original chunk text, deterministic chunk IDs, and metadata in a persistent **ChromaDB** vector database.
-
-> **Scope:** Query embedding generation, advanced/hybrid retrieval, reranking, context assembly, LLM/Gemini integration, RAG chat endpoints, conversation memory, React UI changes, and deployment are intentionally **not** implemented yet.
-
-### Why ChromaDB Is Used
-
-- A **vector database** indexes numerical embeddings so similar chunks can be found quickly by distance/similarity.
-- `chromadb.PersistentClient` saves data to disk at `backend/vector_store/chroma_db/` so the index survives restarts.
-- Collection name: `finbase_knowledge_base` with **cosine** distance (`hnsw:space: cosine`), matching the normalized Stage 5 embeddings.
-- `.gitignore` already excludes `backend/vector_store/*` so the generated database is not committed to Git.
-
-### Duplicate Prevention & Safe Rebuilding
-
-- Deterministic `chunk_id` values from Stage 4 are used as ChromaDB record IDs.
-- Normal ingestion uses `upsert` in batches (`batch_size=100`), so running it multiple times never creates duplicate records.
-- Rebuilding the collection requires the explicit `--rebuild` flag.
-
-### How to Execute Ingestion & Rebuild
-
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-# Normal (idempotent upsert) ingestion
-.\backend\venv\Scripts\python.exe backend\scripts\ingest_vector_store.py
-
-# Explicit full collection rebuild
-.\backend\venv\Scripts\python.exe backend\scripts\ingest_vector_store.py --rebuild
-```
-
-### Outputs
-
-- Persistent database: `backend/vector_store/chroma_db/`
-- Ingestion report: `backend/vector_store/vector_store_report.json`
-
-### How to Run Tests
-
-```powershell
-.\backend\venv\Scripts\pytest.exe -v
-```
-
----
-
-## 15. Stage 7 — Semantic Search and Document Retrieval
-
-Stage 7 implements query embedding generation, semantic vector search over the persistent ChromaDB knowledge base, metadata filtering, relevance threshold handling, and retrieval evaluation.
-
-> **Scope:** LLM/Gemini response generation, RAG answer synthesis, prompt construction, conversation memory, FastAPI chat endpoints, React UI changes, and deployment are intentionally **not** implemented yet.
-
-### How It Works
-
-1. Customer questions are validated (non-empty, string, within `max_query_length=1000`).
-2. `backend/app/services/query_embedding.py` embeds the query using the **exact same model and normalization** as Stage 5 (`sentence-transformers/all-MiniLM-L6-v2`, `384`-dim, L2-normalized, CPU, cached once per process).
-3. `backend/app/services/retrieval.py` searches the existing `finbase_knowledge_base` ChromaDB collection using cosine distance (`similarity_score = 1.0 - distance`).
-4. Results are optionally filtered by `category` (slug or display name) and/or `source` PDF filename.
-5. Chunks exceeding `max_distance` (`0.70` default) are rejected; the response clearly distinguishes `no_results` from `below_threshold`.
-
-### Commands
-
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-# Run a single semantic search query
-.\backend\venv\Scripts\python.exe backend\scripts\test_retrieval.py --query "What are the free ATM cash withdrawal limits?"
-
-# Filter by category or source
-.\backend\venv\Scripts\python.exe backend\scripts\test_retrieval.py --query "What is the TDS threshold?" --category fixed_deposits_wealth --top-k 3
-
-# Run the evaluation dataset and generate retrieval_report.json
-.\backend\venv\Scripts\python.exe backend\scripts\test_retrieval.py --evaluate
-
-# Run all Stage 1–7 tests
-.\backend\venv\Scripts\pytest.exe -v
-```
-
-### Evaluation Artifacts
-
-- Test cases: `backend/evaluation/retrieval_test_cases.json`
-- Report: `backend/evaluation/retrieval_report.json`
-
----
-
-## 16. Stage 8 — RAG Pipeline and Grounded LLM Response Generation
-
-Stage 8 connects the Stage 7 semantic retrieval service to the **Google Gemini API** (using the official `google-genai` SDK) to generate grounded customer-support answers with source citations.
-
-> **Scope:** FastAPI customer chat endpoints, authentication, conversation history/memory, React UI integration, deployment, and live banking transactions are intentionally **not** implemented yet.
-
-### How the RAG Pipeline Works
-
-1. Validates the customer question (non-empty string, within `max_query_length`).
-2. Calls Stage 7 `retrieve_relevant_chunks()` over the persistent ChromaDB collection.
-3. Stops immediately (without calling the LLM) when no relevant chunks meet the relevance threshold.
-4. Builds a deduplicated, size-bounded context (`max_context_chars=6000`) keeping complete chunks verbatim.
-5. Sends the grounded system instruction (`backend/app/prompts/rag_prompt.py`), reference context, and question to Gemini (`backend/app/services/llm_service.py`).
-6. Returns structured JSON containing `answer`, verified `citations` (`[Source: <file>, Page <page>]`), `retrieved_chunks`, `status` (`success`, `insufficient_context`, `no_relevant_results`, `llm_error`, `validation_error`), and `grounded`.
-
-### Gemini Credentials Configuration
-
-Copy `backend/.env.example` to `backend/.env` and set your real API key locally (never commit `.env`):
 
 ```env
-GEMINI_API_KEY=your_real_api_key
-GEMINI_MODEL=gemini-2.5-flash
-LLM_TEMPERATURE=0.2
-LLM_MAX_OUTPUT_TOKENS=1024
-```
-
-### Commands
-
-From the project root (`finbase-customer-support-assistant/`):
-
-```powershell
-# Ask a single question (requires GEMINI_API_KEY in backend/.env)
-.\backend\venv\Scripts\python.exe backend\scripts\test_rag.py --question "What is the TDS threshold for fixed deposits?"
-
-# Run the evaluation dataset and generate rag_evaluation_report.json
-.\backend\venv\Scripts\python.exe backend\scripts\test_rag.py --evaluate
-
-# Run all Stage 1–8 tests
-.\backend\venv\Scripts\pytest.exe -v
+# Leave blank in local dev so Vite proxies /api -> http://127.0.0.1:8000 (zero CORS/IPv6 issues).
+# In production (Vercel/Netlify), set this to your deployed backend URL.
+VITE_API_BASE_URL=
 ```
 
 ---
 
-## 17. Stage 9 — FastAPI Backend Development
+## 16. Running Locally
 
-Stage 9 exposes the existing Stage 8 RAG pipeline through production-structured FastAPI endpoints with Pydantic validation, lightweight in-memory conversation history, follow-up question resolution, CORS, and consistent error responses.
-
-> **Note:** Conversation memory is stored **in RAM only** (`backend/app/services/conversation_memory.py`) and is cleared when the backend restarts. It is used solely to resolve follow-up references — never as an alternative source of financial facts.
-
-### Available Endpoints
-
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/` | Root welcome endpoint |
-| `GET` | `/health` | Basic backend health check |
-| `GET` | `/api/health` | Detailed health check with dependency readiness (`vector_store_available`, `llm_configured`) |
-| `POST` | `/api/chat` | Submit a question (`question`, optional `conversation_id`) and receive a grounded RAG answer + citations |
-| `GET` | `/api/chat/{conversation_id}/history` | Retrieve stored in-memory messages for a conversation |
-| `DELETE` | `/api/chat/{conversation_id}` | Reset (delete) a conversation from memory |
-
-Interactive API documentation:
-- Swagger UI: `http://127.0.0.1:8000/docs`
-- ReDoc: `http://127.0.0.1:8000/redoc`
-- OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
-
-### Example Chat Request & Response
-
-**Request (`POST /api/chat`):**
-```json
-{
-  "question": "What are the available fixed deposit options?",
-  "conversation_id": "session_001"
-}
-```
-
-**Response:**
-```json
-{
-  "conversation_id": "session_001",
-  "question": "What are the available fixed deposit options?",
-  "answer": "...",
-  "sources": [
-    {
-      "document": "sample_1.pdf",
-      "section": "Section 1: Overview",
-      "page": 1,
-      "chunk_id": "sample_1_c0000_..."
-    }
-  ],
-  "grounded": true,
-  "status": "success"
-}
-```
-
-### Starting the Backend
-
+### One-time Database & Vector Store Setup
 ```powershell
-cd finbase-customer-support-assistant\backend
-.\venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload
+# 1. Create PostgreSQL tables via Alembic
+cd backend
+python -m alembic upgrade head
+cd ..
+
+# 2. (Only if regenerating) Embed all 845 chunks via Gemini API (restartable, checkpointed)
+python backend/scripts/generate_embeddings.py
+
+# 3. Build ChromaDB collection from backend/embeddings/embeddings.jsonl
+python backend/scripts/ingest_vector_store.py --rebuild
+
+# 4. (Optional) Bootstrap an Admin account
+python backend/scripts/create_admin.py
 ```
 
-### Running All Tests
+### Start Both Servers
 
+**Terminal 1 — Backend (from project root):**
 ```powershell
-cd finbase-customer-support-assistant
-.\backend\venv\Scripts\pytest.exe -v
+python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
+Runs at `http://127.0.0.1:8000` (Swagger Docs: `http://127.0.0.1:8000/docs`).
 
----
-
-## 18. Stage 10 — React Frontend Development and FastAPI Integration
-
-Stage 10 builds the responsive FinBase AI-Powered Customer Support chat interface connected to the Stage 9 FastAPI backend.
-
-> **Scope:** Deployment, GitHub publishing, authentication, persistent conversation DBs, and live banking transactions are intentionally **not** implemented yet.
-
-### Frontend Features
-
-- FinBase branding, responsive sidebar (with mobile drawer), **New Chat** / reset action, and live backend status (`GET /api/health`).
-- Welcome screen with 6 generic starter prompts covering all FinBase knowledge categories.
-- User & assistant message bubbles with Enter-to-send, Shift+Enter newline, duplicate-submission lock, typing/loading indicator, and smart auto-scroll.
-- Grounding indicator (`Grounded in FinBase docs` / `Insufficient document context`) and expandable source citations (`document`, `page`, `section`).
-- Conversation continuity using backend-issued `conversation_id` and reset via `DELETE /api/chat/{conversation_id}`.
-- Friendly error banner for network, timeout, validation, rate limit, missing credentials, and server errors (never exposes secrets or stack traces).
-
-### Frontend Folder Structure
-
-```text
-frontend/src/
-├── components/
-│   ├── BrandLogo.jsx
-│   ├── ChatInput.jsx
-│   ├── ChatMessage.jsx
-│   ├── ChatSidebar.jsx
-│   ├── ChatWindow.jsx
-│   ├── ErrorMessage.jsx
-│   ├── LoadingIndicator.jsx
-│   ├── SourceCitations.jsx
-│   └── StatusIndicator.jsx
-├── hooks/
-│   └── useChat.js
-├── services/
-│   ├── api.js
-│   └── api.test.js
-├── App.css
-├── App.jsx
-├── index.css
-└── main.jsx
-```
-
-### Environment Variables (`frontend/.env`)
-
-Copy `frontend/.env.example` to `frontend/.env`:
-
-```env
-VITE_API_BASE_URL=http://127.0.0.1:8000
-```
-
-### Commands
-
-**Terminal 1 — FastAPI backend:**
+**Terminal 2 — Frontend:**
 ```powershell
-cd finbase-customer-support-assistant\backend
-.\venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload
-```
-
-**Terminal 2 — React frontend:**
-```powershell
-cd finbase-customer-support-assistant\frontend
-npm install
-Copy-Item .env.example .env
+cd frontend
 npm run dev
 ```
-
-Open `http://localhost:5173`.
-
-**Run frontend tests & production build:**
-```powershell
-cd finbase-customer-support-assistant\frontend
-npm test
-npm run build
-```
+Runs at `http://localhost:5173`. Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`.
 
 ---
 
-## 19. Stage 11 — Testing, QA & Performance Optimization
-
-See [docs/STAGE_11_QA_REPORT.md](docs/STAGE_11_QA_REPORT.md) for full measured results, optimization notes, issues, and limitations.
+## 17. Testing & Evaluation Results
 
 ### Commands
 
-From the project root (`finbase-customer-support-assistant/`):
-
 ```powershell
-# All backend unit, integration & E2E QA tests (Stages 1–11)
-.\backend\venv\Scripts\pytest.exe -v
+# Backend unit & integration tests
+python -m pytest tests/test_rag_enhancements.py tests/test_embedding_service.py tests/test_rag_pipeline.py tests/test_retrieval_service.py -v
 
-# Retrieval evaluation (Stage 7)
-.\backend\venv\Scripts\python.exe backend\scripts\test_retrieval.py --evaluate
+# Live retrieval evaluation (uses Gemini Embeddings API)
+python backend/scripts/test_retrieval.py --evaluate
 
-# RAG evaluation (Stage 8 — requires GEMINI_API_KEY for live answers)
-.\backend\venv\Scripts\python.exe backend\scripts\test_rag.py --evaluate
-
-# Frontend API unit tests & production build
+# Frontend unit tests & production build
 cd frontend
 npm test
 npm run build
 ```
 
-### Environment Requirements
+### Verified Test Results
+- **Backend RAG & enhancement tests:** `30 / 30 passed` (`7.21s`)
+- **Frontend unit tests (`node:test`):** `6 / 6 passed`
+- **Frontend production build (`vite build`):** Passed cleanly (`1.57s`)
 
-- Python `3.11+` with `backend/venv` activated and `backend/requirements.txt` installed.
-- Node.js `18+` with `frontend/node_modules` installed.
-- Real `GEMINI_API_KEY` in `backend/.env` only when running live Gemini generation.
+### Measured Retrieval Evaluation (Before vs. After Gemini Migration)
 
----
+Evaluated over the 8-case benchmark (`backend/evaluation/retrieval_test_cases.json` — 6 in-domain queries across all 6 PDFs + 2 out-of-scope abstention queries):
 
-## 20. Neon PostgreSQL, Authentication & Admin PDF Upload
+| Metric | Old (`all-MiniLM-L6-v2`, 384-dim) | New (`gemini-embedding-001`, 768-dim) |
+|---|---|---|
+| Indexed Chunks | `845` | `845` (`0` failed) |
+| Active Collection | `finbase_knowledge_base` | `finbase_gemini_knowledge_base` |
+| Expected Source Match Rate | `1.0` | **`1.0`** |
+| **Precision@5** | `0.0667` | **`0.1333`** (**2× higher**) |
+| **Recall@5** | `0.3333` | **`0.6667`** (**2× higher**) |
+| **MRR** | `0.2083` | **`0.4167`** (**2× higher**) |
+| **No-result Accuracy** | `1.0` (`max_distance=0.70`) | **`1.0`** (`max_distance=0.40`) |
 
-The application now integrates **Neon PostgreSQL** (via SQLAlchemy 2.x, Psycopg 3, and Alembic), **cookie-based JWT + revocable refresh sessions + CSRF authentication**, **per-user persistent conversation history**, and **admin-only PDF upload into the existing ChromaDB knowledge base**.
-
-Detailed guides:
-- [docs/NEON_DATABASE_SETUP.md](docs/NEON_DATABASE_SETUP.md)
-- [docs/AUTHENTICATION_GUIDE.md](docs/AUTHENTICATION_GUIDE.md)
-- [docs/PDF_UPLOAD_GUIDE.md](docs/PDF_UPLOAD_GUIDE.md)
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- [docs/UPDATED_ARCHITECTURE.md](docs/UPDATED_ARCHITECTURE.md)
-
-### Local Migration Command
-```powershell
-cd backend
-.\venv\Scripts\alembic.exe upgrade head
-```
-*(Requires `DATABASE_URL` and `JWT_SECRET_KEY` configured in `backend/.env`.)*
+Report saved at [backend/evaluation/retrieval_report.json](backend/evaluation/retrieval_report.json).
 
 ---
 
-## 21. Live RAG Evaluation Results
+## 18. Deployment Guide (Render Free + Vercel/Netlify)
 
-Live evaluations executed against the real ChromaDB collection (`845` chunks) and **`gemini-3.5-flash-lite`** (`top_k=8`, `0` LLM failures, `0` retrieval failures):
+### Backend on Render Free (512 MB RAM)
+- **Root Directory:** *(leave blank — repo root)*
+- **Build Command:**
+  ```bash
+  pip install --upgrade pip && pip install -r backend/requirements.txt && python backend/scripts/ingest_vector_store.py --rebuild
+  ```
+- **Start Command:**
+  ```bash
+  uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+  ```
+- **Environment Variables:**
+  - `ENVIRONMENT=production`
+  - `GEMINI_API_KEY`, `DATABASE_URL`, `JWT_SECRET_KEY`
+  - `GEMINI_MODEL=gemini-3.5-flash-lite`
+  - `GEMINI_EMBEDDING_MODEL=gemini-embedding-001`
+  - `GEMINI_EMBEDDING_DIM=768`
+  - `CHROMA_COLLECTION_NAME=finbase_gemini_knowledge_base`
+  - `CHROMA_PERSIST_DIR=backend/vector_store/chroma_db`
+  - `CORS_ORIGINS=https://<your-frontend-domain>`
+  - `FRONTEND_URL=https://<your-frontend-domain>`
+  - `COOKIE_SECURE=true`
+  - `COOKIE_SAMESITE=none`
 
-- **Full documentation:** [docs/RAG_EVALUATION_RESULTS.md](docs/RAG_EVALUATION_RESULTS.md)
-- **Retrieval report:** [backend/evaluation/retrieval_report.json](backend/evaluation/retrieval_report.json) — Source match rate `1.0`, no-result accuracy `1.0`, `Precision@5=0.0667`, `Recall@5=0.3333`, `MRR=0.2083`
-- **RAG report:** [backend/evaluation/rag_evaluation_report.json](backend/evaluation/rag_evaluation_report.json) — Faithfulness (auto) `1.0`, citation validity `1.0`, source attribution `1.0`, abstention accuracy `0.5`, answer correctness `null` (manual review required)
+> **Persistence note:** Render Free uses an ephemeral filesystem. Rebuilding ChromaDB in the **Build Command** from the committed `backend/embeddings/embeddings.jsonl` ensures the 845 vectors are always present on deploy/restart without hitting Gemini rate limits.
+
+### Frontend on Vercel / Netlify
+- **Root Directory:** `frontend`
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist`
+- **Environment Variable:** `VITE_API_BASE_URL=https://<your-render-backend-url>`
 
 ---
 
-## 22. Admin Dashboard & Evaluation Analytics
+## 19. Limitations
 
-Administrators (`role='admin'`) can open the separate **Admin Dashboard** from the profile dropdown menu at the bottom of the sidebar. It includes:
-- **Overview**, **User Management**, **Document Management**, **Conversations**, **RAG Evaluation** (with charts and **Run RAG Evaluation** background job), and **System Health** (with live Gemini connectivity ping).
+- **Gemini Free Tier embedding rate limit:** `100` embed requests/minute (handled automatically during bulk ingestion with checkpointing and `retryDelay` backoff).
+- **Single-process in-memory cache:** The LRU/TTL query cache resets on server restart and isn't shared across multiple backend workers.
+- **PDF-only ingestion:** Non-PDF formats (`.docx`, `.txt`, `.csv`) are not yet supported.
+- **No response streaming yet:** `POST /api/chat` returns complete JSON responses rather than SSE token streaming.
 
-Documentation:
-- [docs/ADMIN_DASHBOARD.md](docs/ADMIN_DASHBOARD.md)
-- [docs/RAG_EVALUATION_DASHBOARD.md](docs/RAG_EVALUATION_DASHBOARD.md)
-- [docs/ADMIN_API_DOCUMENTATION.md](docs/ADMIN_API_DOCUMENTATION.md)
+---
 
-### Bootstrap an Admin Account
-```powershell
-cd backend
-.\venv\Scripts\python.exe scripts\create_admin.py
-```
+## 20. Future Improvements
+
+- **API-based / lightweight reranking** (without re-introducing PyTorch).
+- **SSE streaming responses** for faster perceived time-to-first-token.
+- **Multi-format document loaders** (`.docx`, `.csv`, `.txt`).
+- **Redis-backed distributed cache** for multi-worker production scaling.
+- **Expanded evaluation dataset** (25–30+ multi-hop & comparison questions with manual answer-key scoring).
+- **Optional Dockerfile** for portable container deployments.

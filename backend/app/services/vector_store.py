@@ -14,8 +14,14 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_PERSIST_DIRECTORY = "backend/vector_store/chroma_db"
-DEFAULT_COLLECTION_NAME = "finbase_knowledge_base"
+import os
+
+DEFAULT_PERSIST_DIRECTORY = os.getenv(
+    "CHROMA_PERSIST_DIR", "backend/vector_store/chroma_db"
+).strip() or "backend/vector_store/chroma_db"
+DEFAULT_COLLECTION_NAME = os.getenv(
+    "CHROMA_COLLECTION_NAME", "finbase_gemini_knowledge_base"
+).strip() or "finbase_gemini_knowledge_base"
 DEFAULT_DISTANCE_METRIC = "cosine"
 DEFAULT_BATCH_SIZE = 100
 
