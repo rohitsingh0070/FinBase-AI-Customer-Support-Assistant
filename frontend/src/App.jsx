@@ -1,5 +1,6 @@
 import { useState } from "react";
 import AdminDashboard from "./components/admin/AdminDashboard.jsx";
+import AdminEvaluation from "./components/admin/AdminEvaluation.jsx";
 import ChatInput from "./components/ChatInput.jsx";
 import ChatSidebar from "./components/ChatSidebar.jsx";
 import ChatWindow from "./components/ChatWindow.jsx";
@@ -77,6 +78,29 @@ function App() {
         onExitAdmin={() => setActiveView("chat")}
         onLogout={logout}
       />
+    );
+  }
+
+  if (activeView === "evaluation") {
+    return (
+      <div className="chat-layout" style={{ minHeight: "100vh" }}>
+        <header className="topbar">
+          <div className="topbar__title-group">
+            <span className="topbar__title">RAG Evaluation Dashboard</span>
+            <span className="topbar__badge">Analytics</span>
+          </div>
+          <button
+            type="button"
+            className="topbar__reset"
+            onClick={() => setActiveView("chat")}
+          >
+            Back to Chat
+          </button>
+        </header>
+        <div className="admin-scroll">
+          <AdminEvaluation readOnly={user.role !== "admin"} />
+        </div>
+      </div>
     );
   }
 

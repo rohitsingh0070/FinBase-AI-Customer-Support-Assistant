@@ -113,6 +113,19 @@ async def api_health_check() -> DetailedHealthResponse:
 
 
 @router.get(
+    "/evaluation/summary",
+    summary="Read-only RAG evaluation metrics for authenticated users",
+)
+def user_evaluation_summary(
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Return non-sensitive RAG evaluation metrics and cache stats (read-only)."""
+    from .admin_dashboard import evaluation_summary
+
+    return evaluation_summary(admin_user=current_user)
+
+
+@router.get(
     "/conversations",
     response_model=ConversationListResponse,
     summary="List recent conversations for the authenticated user",

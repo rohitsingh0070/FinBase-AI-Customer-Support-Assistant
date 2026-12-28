@@ -413,6 +413,10 @@ export async function fetchEvaluationSummary(options = {}) {
   return requestJson("/api/admin/evaluation/summary", { method: "GET", ...options });
 }
 
+export async function fetchPublicEvaluationSummary(options = {}) {
+  return requestJson("/api/evaluation/summary", { method: "GET", ...options });
+}
+
 export async function triggerEvaluationRun(topK = 8, options = {}) {
   return requestJson(`/api/admin/evaluation/run?top_k=${topK}`, {
     method: "POST",

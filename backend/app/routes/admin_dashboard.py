@@ -277,13 +277,51 @@ def list_all_conversations(
 
 @router.get("/evaluation/summary", summary="Combined evaluation summary and status warnings")
 def evaluation_summary(admin_user: User = Depends(require_admin)) -> dict[str, Any]:
+    from ..config import get_settings
+    from ..services.llm_service import LLMConfig
+    from ..services.query_cache import get_query_cache
+    from ..services.retrieval import RetrievalConfig
+
     ret = _read_json_if_exists(RETRIEVAL_REPORT_PATH)
     rag = _read_json_if_exists(RAG_REPORT_PATH)
+    settings = get_settings()
+    ret_cfg = RetrievalConfig()
+    llm_cfg = LLMConfig.from_env()
+
     return {
         "retrieval": ret,
         "rag": rag,
         "warning": _detect_eval_warning(rag),
         "latest_job": get_latest_job(),
+        "cache_stats": get_query_cache().stats(),
+        "runtime_config": {
+            "embedding_model": settings.gemini_embedding_model,
+            "embedding_dimension": settings.gemini_embedding_dim,
+            "collection_name": settings.chroma_collection_name,
+            "llm_model": llm_cfg.model_name,
+            "max_distance": ret_cfg.max_distance,
+            "hybrid_search": ret_cfg.enable_hybrid_search,
+        },
+        "baseline_comparison": {
+            "previous": {
+                "model": "all-MiniLM-L6-v2 (384-dim)",
+                "precision_at_5": 0.0667,
+                "recall_at_5": 0.3333,
+                "mrr": 0.2083,
+                "source_match_rate": 1.0,
+                "no_result_accuracy": 1.0,
+                "max_distance": 0.70,
+            },
+            "current": {
+                "model": f"{settings.gemini_embedding_model} ({settings.gemini_embedding_dim}-dim)",
+                "precision_at_5": ret.get("precision_at_k") if ret else None,
+                "recall_at_5": ret.get("recall_at_k") if ret else None,
+                "mrr": ret.get("mrr") if ret else None,
+                "source_match_rate": ret.get("expected_source_match_rate") if ret else None,
+                "no_result_accuracy": ret.get("no_result_accuracy") if ret else None,
+                "max_distance": ret.get("relevance_max_distance") if ret else ret_cfg.max_distance,
+            },
+        },
     }
 
 

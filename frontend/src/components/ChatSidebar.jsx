@@ -149,6 +149,32 @@ function ChatSidebar({
               <div className="profile-menu" role="menu">
                 <button
                   type="button"
+                  className="profile-menu__item profile-menu__item--admin"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    onClose();
+                    if (onChangeView) onChangeView("evaluation");
+                  }}
+                >
+                  RAG Evaluation Dashboard
+                </button>
+                {user.role === "admin" && (
+                  <button
+                    type="button"
+                    className="profile-menu__item profile-menu__item--admin"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onClose();
+                      if (onChangeView) onChangeView("admin");
+                    }}
+                  >
+                    Admin Dashboard
+                  </button>
+                )}
+                <button
+                  type="button"
                   className="profile-menu__item"
                   role="menuitem"
                   onClick={() => {
